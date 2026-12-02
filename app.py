@@ -12,9 +12,9 @@ app = Flask(__name__)
 
 # Timezone setup
 TZ = ZoneInfo("Asia/Tokyo")
+CACHE_MAX_AGE = 600  # 10 minutes
 
 from pathlib import Path
-from flask import Flask, Response
 
 # If `app` is already created elsewhere in your module, remove these 2 lines.
 app = Flask(__name__)
@@ -65,7 +65,7 @@ def fetch_target_events(target: dict, ym_str: str) -> list[dict]:
     year = ym_str[:4]
     month_int = int(ym_str[4:])
     month_z = ym_str[4:]
-    
+
     # Calculate timestamp in JST
     dt_jst = datetime(int(year), month_int, 1, tzinfo=TZ)
     from_ms = int(dt_jst.timestamp() * 1000)
@@ -114,9 +114,9 @@ def get_events_for_month(ym_str: str):
                 all_events.extend(future.result())
             except Exception as e:
                 print(f"[Error] Thread execution failed: {e}")
-    
+
     all_events.sort(key=lambda x: x.get("date", ""))
-    
+
     current_date = None
     day_idx = 0
     for event in all_events:
@@ -126,40 +126,61 @@ def get_events_for_month(ym_str: str):
                 day_idx += 1
             current_date = event_date
         event["day_idx"] = day_idx
-        
+
     return all_events
+
+
+def build_month_payload(ym_str: str) -> dict:
+    return {
+        "month": ym_str,
+        "nav": calculate_nav_months(ym_str),
+        "now": datetime.now(TZ).strftime("%H:%M:%S"),
+        "events": get_events_for_month(ym_str),
+    }
+
+
+def apply_10m_cache(response):
+    response.headers["Cache-Control"] = (
+        f"public, max-age={CACHE_MAX_AGE}, s-maxage={CACHE_MAX_AGE}, stale-while-revalidate=120"
+    )
+    return response
 
 
 @app.route("/")
 def index():
     ym_str = get_month_str()
-    nav = calculate_nav_months(ym_str)
-    all_events = get_events_for_month(ym_str)
+    payload = build_month_payload(ym_str)
 
     response = make_response(render_template(
         "index.html",
-        events=all_events,
-        now=datetime.now(TZ).strftime("%H:%M:%S"),
-        nav=nav,
+        events=payload["events"],
+        now=payload["now"],
+        nav=payload["nav"],
     ))
-    # Cache the HTML page at the Edge/CDN for 5 minutes
-    response.headers["Cache-Control"] = "public, s-maxage=600, stale-while-revalidate=120"
-    return response
+    return apply_10m_cache(response)
+
+
+@app.route("/api/events")
+def api_events():
+    """AJAX endpoint returning full events and navigation metadata for a month."""
+    ym_str = request.args.get("month")
+    if not ym_str or len(ym_str) != 6 or not ym_str.isdigit():
+        return jsonify({"error": "Invalid month"}), 400
+
+    payload = build_month_payload(ym_str)
+    return apply_10m_cache(jsonify(payload))
 
 
 @app.route("/api/prefetch")
 def api_prefetch():
-    """API endpoint for client-side prefetching. Returns JSON to be lighter than HTML."""
+    """Backwards-compatible prefetch endpoint returning month count."""
     ym_str = request.args.get("month")
-    if not ym_str or len(ym_str) != 6:
+    if not ym_str or len(ym_str) != 6 or not ym_str.isdigit():
         return jsonify({"error": "Invalid month"}), 400
-    
+
     events = get_events_for_month(ym_str)
-    
     response = jsonify({"month": ym_str, "count": len(events)})
-    # Cache API responses aggressively so subsequent visits are instant
-    response.headers["Cache-Control"] = "public, s-maxage=600, stale-while-revalidate=120"
-    return response
+    return apply_10m_cache(response)
 
 
 if __name__ == "__main__":
