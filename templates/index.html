@@ -15,7 +15,7 @@
         .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; padding-bottom: 12px; margin-bottom: 16px; gap: 12px; }
         h1 { font-size: 22px; margin: 0; }
         .nav-group { display: flex; align-items: center; gap: 8px; }
-        .nav-btn { background: #2a2a2a; color: #fff; text-decoration: none; padding: 6px 12px; border-radius: 4px; font-size: 13px; border: 1px solid #444; }
+        .nav-btn { background: #2a2a2a; color: #fff; text-decoration: none; padding: 6px 12px; border-radius: 4px; font-size: 13px; border: 1px solid #444; cursor: pointer; }
         .nav-btn:hover { background: #3a3a3a; }
         .current-month { font-weight: bold; font-size: 16px; color: #4dabf7; margin: 0 6px; }
         .subtitle { font-size: 13px; color: #888; margin-bottom: 20px; }
@@ -46,23 +46,25 @@
         <div class="header">
             <h1>スケジュール一覧</h1>
             <div class="nav-group">
-                <a href="/?month={{ nav.prev }}" class="nav-btn">&laquo; 前月</a>
-                <span class="current-month">{{ nav.display }}</span>
-                <a href="/?month={{ nav.next }}" class="nav-btn">翌月 &raquo;</a>
+                <a href="/?month={{ nav.prev }}" id="prev-btn" class="nav-btn">&laquo; 前月</a>
+                <span id="current-month" class="current-month">{{ nav.display }}</span>
+                <a href="/?month={{ nav.next }}" id="next-btn" class="nav-btn">翌月 &raquo;</a>
             </div>
         </div>
-        <div class="subtitle">最終更新: {{ now }}</div>
-        {% for event in events %}
-        <div class="card {% if event.day_idx % 2 == 0 %}card-even{% else %}card-odd{% endif %}">
-            <div class="info">
-                <strong>[{{ event.entity }}] {{ event.title }}</strong>
-                <div class="details">{{ event.date }} &bull; {{ event.venue }}</div>
+        <div id="subtitle" class="subtitle">最終更新: {{ now }}</div>
+        <div id="events-list">
+            {% for event in events %}
+            <div class="card {% if event.day_idx % 2 == 0 %}card-even{% else %}card-odd{% endif %}">
+                <div class="info">
+                    <strong>[{{ event.entity }}] {{ event.title }}</strong>
+                    <div class="details">{{ event.date }} &bull; {{ event.venue }}</div>
+                </div>
+                <span class="badge {% if event.category == '音楽' %}badge-music{% endif %}">{{ event.category }}</span>
             </div>
-            <span class="badge {% if event.category == '音楽' %}badge-music{% endif %}">{{ event.category }}</span>
+            {% else %}
+            <p style="color: #ff6b6b;">{{ nav.display }}の予定は見つかりませんでした。</p>
+            {% endfor %}
         </div>
-        {% else %}
-        <p style="color: #ff6b6b;">{{ nav.display }}の予定は見つかりませんでした。</p>
-        {% endfor %}
     </div>
 	<script>
 	        if ("serviceWorker" in navigator) {
@@ -73,43 +75,191 @@
 	            });
 	        }
 
-            // Prefetch logic for ±6 months
             document.addEventListener("DOMContentLoaded", () => {
-                const currentMonthStr = "{{ nav.curr }}";
-                if (!currentMonthStr || currentMonthStr.length !== 6) return;
+                const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+                const STORAGE_PREFIX = "schedule_cache_";
+                const memoryCache = new Map();
 
-                const year = parseInt(currentMonthStr.substring(0, 4));
-                const month = parseInt(currentMonthStr.substring(4, 6));
-                
-                // Generate list of months to prefetch (nearest first)
-                const monthsToFetch = [];
-                for (let i = 1; i <= 3; i++) {
-                    // Next months
-                    let dNext = new Date(year, month - 1 + i, 1);
-                    monthsToFetch.push(dNext.getFullYear().toString() + (dNext.getMonth() + 1).toString().padStart(2, '0'));
-                    
-                    // Prev months
-                    let dPrev = new Date(year, month - 1 - i, 1);
-                    monthsToFetch.push(dPrev.getFullYear().toString() + (dPrev.getMonth() + 1).toString().padStart(2, '0'));
-                }
+                const initialPayload = {
+                    month: "{{ nav.curr }}",
+                    nav: {
+                        prev: "{{ nav.prev }}",
+                        curr: "{{ nav.curr }}",
+                        next: "{{ nav.next }}",
+                        display: "{{ nav.display }}"
+                    },
+                    now: "{{ now }}",
+                    events: {{ events | tojson }}
+                };
 
-                // Fetch sequentially with small delay to avoid hitting rate limits or timeouts
-                const fetchMonth = async (ym) => {
+                const readCache = (ym) => {
+                    const nowTs = Date.now();
+                    const memEntry = memoryCache.get(ym);
+                    if (memEntry && nowTs - memEntry.cachedAt < CACHE_TTL_MS) {
+                        return memEntry.data;
+                    }
                     try {
-                        await fetch(`/api/prefetch?month=${ym}`);
+                        const raw = sessionStorage.getItem(STORAGE_PREFIX + ym);
+                        if (raw) {
+                            const parsed = JSON.parse(raw);
+                            if (parsed && nowTs - parsed.cachedAt < CACHE_TTL_MS) {
+                                memoryCache.set(ym, parsed);
+                                return parsed.data;
+                            }
+                            sessionStorage.removeItem(STORAGE_PREFIX + ym);
+                        }
                     } catch (e) {
-                        // Silent fail for prefetch
+                        // Ignore storage errors
+                    }
+                    return null;
+                };
+
+                const writeCache = (ym, data) => {
+                    const entry = { cachedAt: Date.now(), data };
+                    memoryCache.set(ym, entry);
+                    try {
+                        sessionStorage.setItem(STORAGE_PREFIX + ym, JSON.stringify(entry));
+                    } catch (e) {
+                        // Ignore storage quota errors
                     }
                 };
 
-                // Start prefetching after main content is loaded
-                setTimeout(async () => {
-                    for (const ym of monthsToFetch) {
-                        await fetchMonth(ym);
-                        // Small delay between requests to be polite to server/APIs
-                        await new Promise(r => setTimeout(r, 200)); 
+                const escapeHtml = (val) => String(val ?? "")
+                    .replace(/&/g, "&amp;")
+                    .replace(/</g, "&lt;")
+                    .replace(/>/g, "&gt;")
+                    .replace(/"/g, "&quot;");
+
+                const renderPayload = (data) => {
+                    const prevBtn = document.getElementById("prev-btn");
+                    const nextBtn = document.getElementById("next-btn");
+                    const monthLabel = document.getElementById("current-month");
+                    const subtitle = document.getElementById("subtitle");
+                    const listEl = document.getElementById("events-list");
+
+                    prevBtn.href = `/?month=${data.nav.prev}`;
+                    prevBtn.dataset.month = data.nav.prev;
+                    nextBtn.href = `/?month=${data.nav.next}`;
+                    nextBtn.dataset.month = data.nav.next;
+                    monthLabel.textContent = data.nav.display;
+                    subtitle.textContent = `最終更新: ${data.now}`;
+
+                    const events = Array.isArray(data.events) ? data.events : [];
+                    if (!events.length) {
+                        listEl.innerHTML = `<p style="color: #ff6b6b;">${escapeHtml(data.nav.display)}の予定は見つかりませんでした。</p>`;
+                        return;
                     }
-                }, 1000);
+
+                    listEl.innerHTML = events.map((event) => {
+                        const parityClass = (event.day_idx % 2 === 0) ? "card-even" : "card-odd";
+                        const musicClass = (event.category === "音楽") ? "badge-music" : "";
+                        return `
+                            <div class="card ${parityClass}">
+                                <div class="info">
+                                    <strong>[${escapeHtml(event.entity)}] ${escapeHtml(event.title)}</strong>
+                                    <div class="details">${escapeHtml(event.date)} &bull; ${escapeHtml(event.venue)}</div>
+                                </div>
+                                <span class="badge ${musicClass}">${escapeHtml(event.category)}</span>
+                            </div>
+                        `;
+                    }).join("");
+                };
+
+                const fetchMonthData = async (ym, { force = false } = {}) => {
+                    if (!force) {
+                        const cached = readCache(ym);
+                        if (cached) return cached;
+                    }
+                    const res = await fetch(`/api/events?month=${encodeURIComponent(ym)}`);
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const data = await res.json();
+                    writeCache(ym, data);
+                    return data;
+                };
+
+                let activeMonth = initialPayload.month;
+                if (activeMonth && activeMonth.length === 6) {
+                    writeCache(activeMonth, initialPayload);
+                }
+
+                const navigateToMonth = async (ym, { pushHistory = true } = {}) => {
+                    if (!ym || ym.length !== 6) return;
+                    const cached = readCache(ym);
+                    if (cached) {
+                        activeMonth = ym;
+                        renderPayload(cached);
+                        if (pushHistory) {
+                            history.pushState({ month: ym }, "", `/?month=${ym}`);
+                        }
+                        return;
+                    }
+
+                    const subtitle = document.getElementById("subtitle");
+                    const prevText = subtitle.textContent;
+                    subtitle.textContent = "読み込み中...";
+                    try {
+                        const data = await fetchMonthData(ym);
+                        activeMonth = ym;
+                        renderPayload(data);
+                        if (pushHistory) {
+                            history.pushState({ month: ym }, "", `/?month=${ym}`);
+                        }
+                    } catch (err) {
+                        subtitle.textContent = prevText;
+                        console.error("Failed to load month via AJAX:", err);
+                    }
+                };
+
+                document.getElementById("prev-btn").addEventListener("click", (e) => {
+                    e.preventDefault();
+                    const ym = e.currentTarget.dataset.month || "{{ nav.prev }}";
+                    navigateToMonth(ym);
+                });
+
+                document.getElementById("next-btn").addEventListener("click", (e) => {
+                    e.preventDefault();
+                    const ym = e.currentTarget.dataset.month || "{{ nav.next }}";
+                    navigateToMonth(ym);
+                });
+
+                window.addEventListener("popstate", (e) => {
+                    const ym = e.state && e.state.month;
+                    if (ym) {
+                        navigateToMonth(ym, { pushHistory: false });
+                    }
+                });
+
+                // Prefetch ±1 year (12 months before and 12 months after) in background
+                if (activeMonth && activeMonth.length === 6) {
+                    const year = parseInt(activeMonth.substring(0, 4), 10);
+                    const month = parseInt(activeMonth.substring(4, 6), 10);
+                    const monthsToPrefetch = [];
+
+                    for (let i = 1; i <= 12; i++) {
+                        const dNext = new Date(year, month - 1 + i, 1);
+                        monthsToPrefetch.push(
+                            dNext.getFullYear().toString() + (dNext.getMonth() + 1).toString().padStart(2, "0")
+                        );
+
+                        const dPrev = new Date(year, month - 1 - i, 1);
+                        monthsToPrefetch.push(
+                            dPrev.getFullYear().toString() + (dPrev.getMonth() + 1).toString().padStart(2, "0")
+                        );
+                    }
+
+                    setTimeout(async () => {
+                        for (const ym of monthsToPrefetch) {
+                            if (!readCache(ym)) {
+                                try {
+                                    await fetchMonthData(ym);
+                                } catch (e) {
+                                    // Silent fail for background prefetch
+                                }
+                            }
+                            await new Promise((r) => setTimeout(r, 200));
+                        }
+                    }, 1000);
+                }
             });
 	</script>
 </body>
