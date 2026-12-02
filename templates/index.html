@@ -229,13 +229,13 @@
                     }
                 });
 
-                // Prefetch ±1 year (12 months before and 12 months after) in background
+                // Prefetch ±3 months (3 months before and 3 months after) in background
                 if (activeMonth && activeMonth.length === 6) {
                     const year = parseInt(activeMonth.substring(0, 4), 10);
                     const month = parseInt(activeMonth.substring(4, 6), 10);
                     const monthsToPrefetch = [];
 
-                    for (let i = 1; i <= 12; i++) {
+                    for (let i = 1; i <= 3; i++) {
                         const dNext = new Date(year, month - 1 + i, 1);
                         monthsToPrefetch.push(
                             dNext.getFullYear().toString() + (dNext.getMonth() + 1).toString().padStart(2, "0")
