@@ -10,48 +10,208 @@
     <title>スケジュール一覧</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%231b4d3e'/><text x='50%' y='65%' font-size='60' text-anchor='middle' fill='white'>📅</text></svg>">
     <style>
-        body { font-family: system-ui, -apple-system, sans-serif; background: #121212; color: #e0e0e0; margin: 0; padding: 24px; font-size: 16px; }
-        .container { max-width: 750px; margin: 0 auto; }
-        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #333; padding-bottom: 12px; margin-bottom: 16px; gap: 12px; }
-        h1 { font-size: 22px; margin: 0; }
-        .nav-group { display: flex; align-items: center; gap: 8px; }
-        .nav-btn { background: #2a2a2a; color: #fff; text-decoration: none; padding: 6px 12px; border-radius: 4px; font-size: 13px; border: 1px solid #444; cursor: pointer; }
-        .nav-btn:hover { background: #3a3a3a; }
-        .current-month { font-weight: bold; font-size: 16px; color: #4dabf7; margin: 0 6px; }
-        .subtitle { font-size: 13px; color: #888; margin-bottom: 20px; }
-        .card { border: 1px solid #3b3b3b; border-radius: 6px; padding: 14px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-        .card-even { background: #181818; }
-        .card-odd { background: #2d333b; }
-        .info { flex: 1; }
-        .info strong { color: #fff; font-size: 16px; line-height: 1.4; display: block; }
-        .details { font-size: 14px; color: #aaa; margin-top: 4px; line-height: 1.4; }
-        .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; background: #1b4d3e; color: #81c784; white-space: nowrap; flex-shrink: 0; }
-        .badge-music { background: #4a2545; color: #f08c00; }
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #121212; color: #e0e0e0; margin: 0; padding: 0 24px 36px; font-size: 16px; line-height: 1.5; }
+        .container { max-width: 750px; margin: 0 auto; position: relative; }
+
+        /* Frozen top navigation section */
+        .sticky-nav {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: rgba(18, 18, 18, 0.96);
+            backdrop-filter: blur(8px);
+            border-bottom: 1px solid #2e2e2e;
+            padding: 16px 0 12px;
+            margin-bottom: 14px;
+        }
+        .header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+        h1 { font-size: 21px; margin: 0; letter-spacing: 0.02em; color: #f5f5f5; }
+
+        .nav-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; position: relative; }
+        .nav-btn {
+            background: #22252a;
+            color: #f0f0f0;
+            text-decoration: none;
+            padding: 6px 11px;
+            border-radius: 6px;
+            font-size: 13px;
+            border: 1px solid #3c4048;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+            user-select: none;
+        }
+        .nav-btn:hover { background: #2f343c; border-color: #555b66; }
+        .nav-btn:active { transform: translateY(1px); }
+        .nav-btn-today {
+            background: #17362d;
+            border-color: #2b6654;
+            color: #9be7c4;
+            font-weight: 600;
+        }
+        .nav-btn-today:hover { background: #1f473b; border-color: #3b8a72; }
+
+        .month-picker-trigger {
+            background: #1b222c;
+            color: #4dabf7;
+            border: 1px solid #2d435c;
+            border-radius: 6px;
+            padding: 6px 12px;
+            font-weight: 700;
+            font-size: 15px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        .month-picker-trigger:hover { background: #222d3b; border-color: #4dabf7; }
+        .month-picker-caret { font-size: 11px; opacity: 0.85; }
+
+        /* Calendar month picker popover */
+        .calendar-popover {
+            display: none;
+            position: absolute;
+            top: calc(100% + 8px);
+            right: 0;
+            width: 276px;
+            background: #1b1e24;
+            border: 1px solid #3c424d;
+            border-radius: 10px;
+            padding: 12px;
+            box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+            z-index: 200;
+        }
+        .calendar-popover.open { display: block; }
+        .cal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #2d323b;
+        }
+        .cal-year-label { font-weight: 700; font-size: 15px; color: #f0f0f0; }
+        .cal-year-btn {
+            background: #262b33;
+            color: #ddd;
+            border: 1px solid #3e4552;
+            border-radius: 5px;
+            padding: 3px 9px;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .cal-year-btn:hover { background: #323844; }
+        .cal-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+        }
+        .cal-month-btn {
+            background: #23272f;
+            color: #e2e6ec;
+            border: 1px solid #343a46;
+            border-radius: 6px;
+            padding: 8px 4px;
+            font-size: 13px;
+            cursor: pointer;
+            text-align: center;
+            transition: background 0.12s ease, border-color 0.12s ease;
+        }
+        .cal-month-btn:hover { background: #2e3440; border-color: #566075; }
+        .cal-month-btn.is-current-month {
+            border-color: #48a87e;
+            color: #9be7c4;
+        }
+        .cal-month-btn.is-selected {
+            background: #23496b;
+            border-color: #4dabf7;
+            color: #ffffff;
+            font-weight: 700;
+        }
+
+        .subtitle { font-size: 13px; color: #9096a0; margin-top: 8px; }
+
+        .card {
+            border: 1px solid #343942;
+            border-radius: 8px;
+            padding: 14px 16px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            transition: border-color 0.15s ease, transform 0.12s ease;
+        }
+        .card:hover { border-color: #525a68; }
+        .card-even { background: #181a1f; }
+        .card-odd { background: #242932; }
+        .info { flex: 1; min-width: 0; }
+        .info strong { color: #ffffff; font-size: 16px; line-height: 1.4; display: block; word-break: break-word; }
+        .details { font-size: 14px; color: #b0b6c0; margin-top: 4px; line-height: 1.4; }
+        .badge {
+            padding: 4px 9px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            background: #1b4d3e;
+            color: #8ce0a8;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        .badge-music { background: #4a2545; color: #ffa94d; }
+        .empty-state {
+            color: #ff8787;
+            background: rgba(255, 107, 107, 0.08);
+            border: 1px solid rgba(255, 107, 107, 0.25);
+            border-radius: 8px;
+            padding: 16px;
+            font-size: 14px;
+        }
 
         @media (max-width: 600px) {
-            body { padding: 14px; font-size: 17px; }
-            .header { flex-direction: column; align-items: flex-start; }
-            h1 { font-size: 24px; }
-            .nav-btn { padding: 8px 14px; font-size: 15px; }
-            .current-month { font-size: 17px; }
-            .card { padding: 16px; align-items: flex-start; }
+            body { padding: 0 14px 28px; font-size: 17px; }
+            .sticky-nav { padding: 12px 0 10px; }
+            .header { flex-direction: column; align-items: stretch; gap: 10px; }
+            h1 { font-size: 21px; }
+            .nav-group { justify-content: space-between; }
+            .nav-btn { padding: 8px 11px; font-size: 14px; }
+            .month-picker-trigger { font-size: 15px; padding: 7px 11px; }
+            .calendar-popover { left: 0; right: 0; width: auto; }
+            .card { padding: 15px; align-items: flex-start; }
             .info strong { font-size: 17px; }
             .details { font-size: 15px; margin-top: 6px; }
-            .badge { font-size: 13px; padding: 5px 9px; }
+            .badge { font-size: 12px; padding: 4px 8px; }
         }
     </style>
 </head>
 <body>
     <div class="container">
-        <div class="header">
-            <h1>スケジュール一覧</h1>
-            <div class="nav-group">
-                <a href="/?month={{ nav.prev }}" id="prev-btn" class="nav-btn">&laquo; 前月</a>
-                <span id="current-month" class="current-month">{{ nav.display }}</span>
-                <a href="/?month={{ nav.next }}" id="next-btn" class="nav-btn">翌月 &raquo;</a>
+        <div class="sticky-nav" id="sticky-nav">
+            <div class="header">
+                <h1>スケジュール一覧</h1>
+                <div class="nav-group">
+                    <a href="/?month={{ nav.prev }}" id="prev-btn" class="nav-btn">&laquo; 前月</a>
+                    <button type="button" id="current-month-btn" class="month-picker-trigger" aria-expanded="false" aria-controls="calendar-popover" title="クリックしてカレンダーから月を選択">
+                        <span id="current-month">{{ nav.display }}</span>
+                        <span class="month-picker-caret">&#9662;</span>
+                    </button>
+                    <a href="/?month={{ nav.next }}" id="next-btn" class="nav-btn">翌月 &raquo;</a>
+                    <button type="button" id="today-month-btn" class="nav-btn nav-btn-today" title="今月に移動">今月</button>
+
+                    <div id="calendar-popover" class="calendar-popover" role="dialog" aria-label="月選択カレンダー">
+                        <div class="cal-header">
+                            <button type="button" id="cal-prev-year" class="cal-year-btn">&laquo; 前年</button>
+                            <span id="cal-year-label" class="cal-year-label"></span>
+                            <button type="button" id="cal-next-year" class="cal-year-btn">翌年 &raquo;</button>
+                        </div>
+                        <div id="cal-grid" class="cal-grid"></div>
+                    </div>
+                </div>
             </div>
+            <div id="subtitle" class="subtitle">最終更新: {{ now }}</div>
         </div>
-        <div id="subtitle" class="subtitle">最終更新: {{ now }}</div>
+
         <div id="events-list">
             {% for event in events %}
             <div class="card {% if event.day_idx % 2 == 0 %}card-even{% else %}card-odd{% endif %}">
@@ -62,10 +222,11 @@
                 <span class="badge {% if event.category == '音楽' %}badge-music{% endif %}">{{ event.category }}</span>
             </div>
             {% else %}
-            <p style="color: #ff6b6b;">{{ nav.display }}の予定は見つかりませんでした。</p>
+            <p class="empty-state">{{ nav.display }}の予定は見つかりませんでした。</p>
             {% endfor %}
         </div>
     </div>
+
 	<script>
 	        if ("serviceWorker" in navigator) {
 	            window.addEventListener("load", () => {
@@ -96,6 +257,24 @@
                     now: "{{ now }}",
                     events: {{ events | tojson }}
                 };
+
+                const getTokyoCurrentMonthStr = () => {
+                    try {
+                        const parts = new Intl.DateTimeFormat("en-CA", {
+                            timeZone: "Asia/Tokyo",
+                            year: "numeric",
+                            month: "2-digit"
+                        }).formatToParts(new Date());
+                        const y = parts.find((p) => p.type === "year")?.value;
+                        const m = parts.find((p) => p.type === "month")?.value;
+                        if (y && m) return `${y}${m}`;
+                    } catch (e) {
+                        // Fallback to initial month
+                    }
+                    return initialPayload.month;
+                };
+
+                const thisMonthStr = getTokyoCurrentMonthStr();
 
                 const shiftMonthStr = (ym, offset) => {
                     const year = parseInt(ym.substring(0, 4), 10);
@@ -158,7 +337,7 @@
 
                     const events = Array.isArray(data.events) ? data.events : [];
                     if (!events.length) {
-                        listEl.innerHTML = `<p style="color: #ff6b6b;">${escapeHtml(data.nav.display)}の予定は見つかりませんでした。</p>`;
+                        listEl.innerHTML = `<p class="empty-state">${escapeHtml(data.nav.display)}の予定は見つかりませんでした。</p>`;
                         return;
                     }
 
@@ -249,6 +428,77 @@
                     writeCache(activeMonth, initialPayload);
                 }
 
+                // Calendar picker state & rendering
+                const popover = document.getElementById("calendar-popover");
+                const pickerTrigger = document.getElementById("current-month-btn");
+                const calYearLabel = document.getElementById("cal-year-label");
+                const calGrid = document.getElementById("cal-grid");
+                let pickerYear = parseInt((activeMonth || thisMonthStr).substring(0, 4), 10);
+
+                const renderCalendarGrid = () => {
+                    calYearLabel.textContent = `${pickerYear}年`;
+                    calGrid.innerHTML = "";
+                    for (let m = 1; m <= 12; m++) {
+                        const ym = `${pickerYear}${String(m).padStart(2, "0")}`;
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "cal-month-btn";
+                        btn.textContent = `${m}月`;
+                        btn.dataset.month = ym;
+                        if (ym === activeMonth) btn.classList.add("is-selected");
+                        if (ym === thisMonthStr) btn.classList.add("is-current-month");
+                        btn.addEventListener("click", () => {
+                            closeCalendarPopover();
+                            const dir = ym > activeMonth ? 1 : (ym < activeMonth ? -1 : 0);
+                            navigateToMonth(ym, { direction: dir });
+                        });
+                        calGrid.appendChild(btn);
+                    }
+                };
+
+                const openCalendarPopover = () => {
+                    pickerYear = parseInt((activeMonth || thisMonthStr).substring(0, 4), 10);
+                    renderCalendarGrid();
+                    popover.classList.add("open");
+                    pickerTrigger.setAttribute("aria-expanded", "true");
+                };
+
+                const closeCalendarPopover = () => {
+                    popover.classList.remove("open");
+                    pickerTrigger.setAttribute("aria-expanded", "false");
+                };
+
+                pickerTrigger.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    if (popover.classList.contains("open")) {
+                        closeCalendarPopover();
+                    } else {
+                        openCalendarPopover();
+                    }
+                });
+
+                document.getElementById("cal-prev-year").addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    pickerYear -= 1;
+                    renderCalendarGrid();
+                });
+
+                document.getElementById("cal-next-year").addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    pickerYear += 1;
+                    renderCalendarGrid();
+                });
+
+                document.addEventListener("click", (e) => {
+                    if (!popover.contains(e.target) && !pickerTrigger.contains(e.target)) {
+                        closeCalendarPopover();
+                    }
+                });
+
+                document.addEventListener("keydown", (e) => {
+                    if (e.key === "Escape") closeCalendarPopover();
+                });
+
                 // Step 1: Load immediate month (from cache if valid, otherwise AJAX), then evaluate Steps 3 & 4
                 const navigateToMonth = async (ym, { direction = 0, pushHistory = true } = {}) => {
                     if (!ym || ym.length !== 6) return;
@@ -287,17 +537,27 @@
 
                 document.getElementById("prev-btn").addEventListener("click", (e) => {
                     e.preventDefault();
+                    closeCalendarPopover();
                     const ym = e.currentTarget.dataset.month || "{{ nav.prev }}";
                     navigateToMonth(ym, { direction: -1 });
                 });
 
                 document.getElementById("next-btn").addEventListener("click", (e) => {
                     e.preventDefault();
+                    closeCalendarPopover();
                     const ym = e.currentTarget.dataset.month || "{{ nav.next }}";
                     navigateToMonth(ym, { direction: 1 });
                 });
 
+                document.getElementById("today-month-btn").addEventListener("click", () => {
+                    closeCalendarPopover();
+                    const target = thisMonthStr;
+                    const dir = target > activeMonth ? 1 : (target < activeMonth ? -1 : 0);
+                    navigateToMonth(target, { direction: dir });
+                });
+
                 window.addEventListener("popstate", (e) => {
+                    closeCalendarPopover();
                     const ym = e.state && e.state.month;
                     if (ym) {
                         const dir = ym > activeMonth ? 1 : (ym < activeMonth ? -1 : 0);
