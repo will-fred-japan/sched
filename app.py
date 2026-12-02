@@ -1,5 +1,7 @@
 # File: app.py
 import base64
+import time
+from threading import Lock
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import importlib
@@ -13,6 +15,8 @@ app = Flask(__name__)
 # Timezone setup
 TZ = ZoneInfo("Asia/Tokyo")
 CACHE_MAX_AGE = 600  # 10 minutes
+SERVER_CACHE: dict[str, dict] = {}
+SERVER_CACHE_LOCK = Lock()
 
 from pathlib import Path
 
@@ -131,12 +135,26 @@ def get_events_for_month(ym_str: str):
 
 
 def build_month_payload(ym_str: str) -> dict:
-    return {
+    now_monotonic = time.monotonic()
+    with SERVER_CACHE_LOCK:
+        cached = SERVER_CACHE.get(ym_str)
+        if cached and (now_monotonic - cached["cached_at"]) < CACHE_MAX_AGE:
+            return cached["payload"]
+
+    payload = {
         "month": ym_str,
         "nav": calculate_nav_months(ym_str),
         "now": datetime.now(TZ).strftime("%H:%M:%S"),
         "events": get_events_for_month(ym_str),
     }
+
+    with SERVER_CACHE_LOCK:
+        SERVER_CACHE[ym_str] = {
+            "cached_at": time.monotonic(),
+            "payload": payload,
+        }
+
+    return payload
 
 
 def apply_10m_cache(response):
@@ -178,8 +196,8 @@ def api_prefetch():
     if not ym_str or len(ym_str) != 6 or not ym_str.isdigit():
         return jsonify({"error": "Invalid month"}), 400
 
-    events = get_events_for_month(ym_str)
-    response = jsonify({"month": ym_str, "count": len(events)})
+    payload = build_month_payload(ym_str)
+    response = jsonify({"month": ym_str, "count": len(payload["events"])})
     return apply_10m_cache(response)
 
 
