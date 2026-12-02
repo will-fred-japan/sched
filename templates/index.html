@@ -77,8 +77,13 @@
 
             document.addEventListener("DOMContentLoaded", () => {
                 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+                const PREFETCH_RADIUS = 6; // ±6 months
+                const RUNWAY_MONTHS = 3; // 3-month directional cache check
                 const STORAGE_PREFIX = "schedule_cache_";
+
                 const memoryCache = new Map();
+                const inFlightRequests = new Map();
+                let prefetchGeneration = 0;
 
                 const initialPayload = {
                     month: "{{ nav.curr }}",
@@ -90,6 +95,13 @@
                     },
                     now: "{{ now }}",
                     events: {{ events | tojson }}
+                };
+
+                const shiftMonthStr = (ym, offset) => {
+                    const year = parseInt(ym.substring(0, 4), 10);
+                    const month = parseInt(ym.substring(4, 6), 10);
+                    const d = new Date(year, month - 1 + offset, 1);
+                    return d.getFullYear().toString() + (d.getMonth() + 1).toString().padStart(2, "0");
                 };
 
                 const readCache = (ym) => {
@@ -170,11 +182,66 @@
                         const cached = readCache(ym);
                         if (cached) return cached;
                     }
-                    const res = await fetch(`/api/events?month=${encodeURIComponent(ym)}`);
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const data = await res.json();
-                    writeCache(ym, data);
-                    return data;
+                    if (inFlightRequests.has(ym)) {
+                        return inFlightRequests.get(ym);
+                    }
+
+                    const promise = (async () => {
+                        const res = await fetch(`/api/events?month=${encodeURIComponent(ym)}`);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const data = await res.json();
+                        writeCache(ym, data);
+                        return data;
+                    })().finally(() => {
+                        inFlightRequests.delete(ym);
+                    });
+
+                    inFlightRequests.set(ym, promise);
+                    return promise;
+                };
+
+                // Step 3: Check if at least 3 months ahead in the navigation direction are already cached
+                const hasDirectionalRunway = (centerYm, direction) => {
+                    if (direction !== 1 && direction !== -1) return false;
+                    for (let step = 1; step <= RUNWAY_MONTHS; step++) {
+                        const ym = shiftMonthStr(centerYm, direction * step);
+                        if (!readCache(ym)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+
+                // Steps 2 & 4: Prefetch ±6 months in background, checking cache before each fetch
+                const schedulePrefetchAround = (centerYm, preferredDirection = 0, delayMs = 300) => {
+                    if (!centerYm || centerYm.length !== 6) return;
+
+                    const gen = ++prefetchGeneration;
+                    const monthsToPrefetch = [];
+
+                    for (let i = 1; i <= PREFETCH_RADIUS; i++) {
+                        if (preferredDirection === -1) {
+                            monthsToPrefetch.push(shiftMonthStr(centerYm, -i));
+                            monthsToPrefetch.push(shiftMonthStr(centerYm, i));
+                        } else {
+                            monthsToPrefetch.push(shiftMonthStr(centerYm, i));
+                            monthsToPrefetch.push(shiftMonthStr(centerYm, -i));
+                        }
+                    }
+
+                    setTimeout(async () => {
+                        for (const ym of monthsToPrefetch) {
+                            if (gen !== prefetchGeneration) return;
+                            if (!readCache(ym)) {
+                                try {
+                                    await fetchMonthData(ym);
+                                } catch (e) {
+                                    // Silent fail for background prefetch
+                                }
+                                await new Promise((r) => setTimeout(r, 150));
+                            }
+                        }
+                    }, delayMs);
                 };
 
                 let activeMonth = initialPayload.month;
@@ -182,14 +249,19 @@
                     writeCache(activeMonth, initialPayload);
                 }
 
-                const navigateToMonth = async (ym, { pushHistory = true } = {}) => {
+                // Step 1: Load immediate month (from cache if valid, otherwise AJAX), then evaluate Steps 3 & 4
+                const navigateToMonth = async (ym, { direction = 0, pushHistory = true } = {}) => {
                     if (!ym || ym.length !== 6) return;
+
                     const cached = readCache(ym);
                     if (cached) {
                         activeMonth = ym;
                         renderPayload(cached);
                         if (pushHistory) {
                             history.pushState({ month: ym }, "", `/?month=${ym}`);
+                        }
+                        if (!hasDirectionalRunway(ym, direction)) {
+                            schedulePrefetchAround(ym, direction, 100);
                         }
                         return;
                     }
@@ -204,6 +276,9 @@
                         if (pushHistory) {
                             history.pushState({ month: ym }, "", `/?month=${ym}`);
                         }
+                        if (!hasDirectionalRunway(ym, direction)) {
+                            schedulePrefetchAround(ym, direction, 100);
+                        }
                     } catch (err) {
                         subtitle.textContent = prevText;
                         console.error("Failed to load month via AJAX:", err);
@@ -213,53 +288,25 @@
                 document.getElementById("prev-btn").addEventListener("click", (e) => {
                     e.preventDefault();
                     const ym = e.currentTarget.dataset.month || "{{ nav.prev }}";
-                    navigateToMonth(ym);
+                    navigateToMonth(ym, { direction: -1 });
                 });
 
                 document.getElementById("next-btn").addEventListener("click", (e) => {
                     e.preventDefault();
                     const ym = e.currentTarget.dataset.month || "{{ nav.next }}";
-                    navigateToMonth(ym);
+                    navigateToMonth(ym, { direction: 1 });
                 });
 
                 window.addEventListener("popstate", (e) => {
                     const ym = e.state && e.state.month;
                     if (ym) {
-                        navigateToMonth(ym, { pushHistory: false });
+                        const dir = ym > activeMonth ? 1 : (ym < activeMonth ? -1 : 0);
+                        navigateToMonth(ym, { direction: dir, pushHistory: false });
                     }
                 });
 
-                // Prefetch ±3 months (3 months before and 3 months after) in background
-                if (activeMonth && activeMonth.length === 6) {
-                    const year = parseInt(activeMonth.substring(0, 4), 10);
-                    const month = parseInt(activeMonth.substring(4, 6), 10);
-                    const monthsToPrefetch = [];
-
-                    for (let i = 1; i <= 3; i++) {
-                        const dNext = new Date(year, month - 1 + i, 1);
-                        monthsToPrefetch.push(
-                            dNext.getFullYear().toString() + (dNext.getMonth() + 1).toString().padStart(2, "0")
-                        );
-
-                        const dPrev = new Date(year, month - 1 - i, 1);
-                        monthsToPrefetch.push(
-                            dPrev.getFullYear().toString() + (dPrev.getMonth() + 1).toString().padStart(2, "0")
-                        );
-                    }
-
-                    setTimeout(async () => {
-                        for (const ym of monthsToPrefetch) {
-                            if (!readCache(ym)) {
-                                try {
-                                    await fetchMonthData(ym);
-                                } catch (e) {
-                                    // Silent fail for background prefetch
-                                }
-                            }
-                            await new Promise((r) => setTimeout(r, 200));
-                        }
-                    }, 1000);
-                }
+                // Step 2: Initial background prefetch ±6 months after page load
+                schedulePrefetchAround(activeMonth, 0, 500);
             });
 	</script>
 </body>
